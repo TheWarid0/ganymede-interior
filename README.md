@@ -29,6 +29,7 @@ A readable, tested interior-structure and convection model for **Ganymede**, wri
 | 7a | Stokes in a 2D annulus sector (polar staggered grid, arbitrary radial refinement, variable viscosity, free slip) | Manufactured solution with exact free-slip walls: 2nd order in v_r, v_θ, P on thick and 150 km annuli, uniform and refined grids; div v ≈ 1e-12 | ✅ |
 | 7b | Parallel annulus Stokes (PETSc DMStag, geometric multigrid, Schur field split, MPI), ParaView output on the curved shell (`scripts/annulus_stokes.py`) | Matches the direct solver to 1e-6; 1 vs 2 MPI ranks identical; half annulus 150 km, 64×3424 cells in ~5 s on 2 cores | ✅ |
 | 7c | Thermal convection in the annulus; spherical-annulus geometry (Hernlund & Tackley 2008) next to the cylindrical one; finite-volume energy equation (`scripts/annulus_convection.py`) | Spherical-annulus Stokes 2nd order (manufactured solution), weighted matrix symmetric to 1e-16; conduction |Nu − 1| = 8.1e-4 → 2.0e-4 → 5.1e-5 (2nd order); heat conserved to round-off; H&T (2008) Ra = 10⁴: Nu and v_rms within ~1 % (5 plumes) | ✅ (SciPy; PETSc next) |
+| 8a | Full two-phase mechanics in the annulus: McKenzie (1984) compaction equations (ice velocity, fluid pressure, compaction pressure; bulk viscosity, Darcy flow, deviatoric stress) for water denser than ice (`annulus_twophase.py`) | Manufactured solution: all 4 fields 2nd order, both geometries, thin 150 km sector included; weighted matrix symmetric to 1e-17; compaction column matches a 1D radial reference (solve_bvp) at 2nd order, water conserved to 1e-13; zero-porosity limit gives Stokes back to 1e-11 | ✅ (instantaneous; porosity transport next) |
 
 ## Numerical method
 
@@ -65,7 +66,7 @@ Every equation is a balance of fluxes through the faces of a cell, so mass and h
 **Two-phase flow.**
 - Stage 1 solves the full McKenzie (1984) compaction equations in 1D.
 - Stages 4–5 use the zero-compaction-length limit of Kalousová et al. (2018): water moves by Darcy flow driven by the ice–water density difference, and the temperate-ice energy balance (melting, freezing, T ≤ T_m) is split from transport.
-- The full 2D compaction system (bulk viscosity, compaction pressure) is not built yet.
+- Stage 8a solves the full McKenzie system in the annulus. Unknowns are the ice velocity, the fluid pressure (relative to ice lithostatic) and the compaction pressure. The weighted matrix [[Kv + G E D, G, G], [−D, D K G, 0], [−D, 0, −1/ζ]] is exactly symmetric; Darcy fluxes live on the velocity faces. Porosity must stay above a small background value: at exactly zero porosity, fluid and compaction pressure are no longer separately determined.
 
 **Verification** comes in three kinds:
 - exact solutions (manufactured solutions, conduction, Riemann problems), which test the operators themselves;
@@ -224,6 +225,24 @@ The annulus now convects. The test case is the Hernlund & Tackley (2008) **spher
 - In every steady run the bottom and top Nusselt numbers agree to round-off, which checks heat conservation through the whole shell.
 
 Reproduce with `python scripts/annulus_convection.py --nr 64 --plumes 5`, and the figure with `python scripts/plot_annulus_convection.py --nr 64`. The cylindrical annulus is `--geometry cylindrical` (`--r_in 0.4327` gives H&T's scaled cylinder).
+
+### Two-phase mechanics in the curved shell (Stage 8a)
+
+The annulus now solves the full McKenzie (1984) equations:
+- ice moves by Stokes flow with a deviatoric stress, so it can compact;
+- water moves through it by Darcy's law;
+- a compaction pressure, set by a bulk viscosity, resists the ice compacting or dilating.
+
+Water is denser than ice, so it drains downwards. This is the instantaneous part (velocities and pressures for a given porosity). Porosity transport comes next.
+
+Checks, all in both the cylindrical and the spherical-annulus geometry:
+
+| Test | Result |
+|---|---|
+| Manufactured solution (compacting flow, variable η, ζ, K), half annulus and thin 150 km sector, uniform and refined grids | ice velocity, fluid pressure and compaction pressure all converge at 2nd order |
+| Symmetry of the volume-weighted matrix | 2e-17 |
+| Compaction column: uniform porosity, impermeable walls, compaction length 0.1 of the shell | matches a 1D radial reference (`solve_bvp`, tol 1e-11) at 2nd order (1e-4 at 128 cells); water flux = −ice flux to 1e-13; no spurious lateral flow |
+| Zero-porosity limit (K = φ³, ζ = η/φ) | ice velocity → Stokes solution ~1000× per decade of φ, down to 1e-11 |
 
 ## Install
 
