@@ -30,6 +30,7 @@ A readable, tested interior-structure and convection model for **Ganymede**, wri
 | 7b | Parallel annulus Stokes (PETSc DMStag, geometric multigrid, Schur field split, MPI), ParaView output on the curved shell (`scripts/annulus_stokes.py`) | Matches the direct solver to 1e-6; 1 vs 2 MPI ranks identical; half annulus 150 km, 64×3424 cells in ~5 s on 2 cores | ✅ |
 | 7c | Thermal convection in the annulus; spherical-annulus geometry (Hernlund & Tackley 2008) next to the cylindrical one; finite-volume energy equation (`scripts/annulus_convection.py`) | Spherical-annulus Stokes 2nd order (manufactured solution), weighted matrix symmetric to 1e-16; conduction |Nu − 1| = 8.1e-4 → 2.0e-4 → 5.1e-5 (2nd order); heat conserved to round-off; H&T (2008) Ra = 10⁴: Nu and v_rms within ~1 % (5 plumes) | ✅ (SciPy; PETSc next) |
 | 8a | Full two-phase mechanics in the annulus: McKenzie (1984) compaction equations (ice velocity, fluid pressure, compaction pressure; bulk viscosity, Darcy flow, deviatoric stress) for water denser than ice (`annulus_twophase.py`) | Manufactured solution: all 4 fields 2nd order, both geometries, thin 150 km sector included; weighted matrix symmetric to 1e-17; compaction column matches a 1D radial reference (solve_bvp) at 2nd order, water conserved to 1e-13; zero-porosity limit gives Stokes back to 1e-11 | ✅ (instantaneous; porosity transport next) |
+| 8b | Porosity transport for the two-phase annulus: conservative MUSCL/TVD advection, SSP-RK2 with a two-phase solve at each stage, porosity-dependent K, ζ, η (`annulus_porosity.py`) | Water volume conserved to 1e-16; minmod/upwind keep sharp steps within bounds; Barcilon & Richter (1986) solitary wave, A = 3, 5, 8: speed within 2e-4, shape error 2nd order down to 8e-5 | ✅ |
 
 ## Numerical method
 
@@ -243,6 +244,30 @@ Checks, all in both the cylindrical and the spherical-annulus geometry:
 | Symmetry of the volume-weighted matrix | 2e-17 |
 | Compaction column: uniform porosity, impermeable walls, compaction length 0.1 of the shell | matches a 1D radial reference (`solve_bvp`, tol 1e-11) at 2nd order (1e-4 at 128 cells); water flux = −ice flux to 1e-13; no spurious lateral flow |
 | Zero-porosity limit (K = φ³, ζ = η/φ) | ice velocity → Stokes solution ~1000× per decade of φ, down to 1e-11 |
+
+### Porosity waves (Stage 8b)
+
+Porosity now evolves. It is carried by the ice and changes as the ice compacts or dilates, following d(φ)/dt + div(φ v) = div v in conservative form. The flux uses a MUSCL reconstruction with a slope limiter. Time stepping is second-order strong-stability-preserving Runge–Kutta, with the two-phase system re-solved at each stage. Because the mass equation makes div v = −div q exactly on the grid, the total water volume is conserved to round-off.
+
+The standard test for full two-phase codes is a **solitary porosity wave** (Barcilon & Richter 1986): a pulse of extra water that travels without changing shape, at speed 2A + 1 for amplitude A (permeability ∝ φ³, constant viscosities). Here it sinks, because water is denser than ice.
+
+![solitary wave](figures/solitary_wave_annulus.png)
+
+| Amplitude | Cell size (compaction lengths) | Speed (exact) | Speed error | Amplitude error | Shape error |
+|---|---|---|---|---|---|
+| 5 | 0.4 | 11.0046 (11) | 4e-4 | 1.3e-3 | 2.5e-3 |
+| 5 | 0.2 | 11.0006 (11) | 6e-5 | 3.5e-4 | 6.7e-4 |
+| 5 | 0.1 | 10.9997 (11) | 3e-5 | 1.0e-4 | 2.0e-4 |
+| 5 | 0.05 | 10.9995 (11) | 5e-5 | 3e-5 | 7.6e-5 |
+| 3 | 0.1 | 7.0002 (7) | 3e-5 | 7e-5 | 1.9e-4 |
+| 8 | 0.1 | 16.997 (17) | 2e-4 | 8e-5 | 9e-5 |
+
+Errors are measured after the wave has travelled 15 compaction lengths. The spherical annulus gives the same numbers. Three things matter for the test itself, not the code:
+- the column must be long (100 compaction lengths), because porosity piles up at the impermeable base and rises towards the wave;
+- it must sit at a large radius (10⁶), because in a curved column the background porosity can't be exactly uniform;
+- the background porosity must be small (10⁻⁵), because the analytic wave assumes φ → 0 while the model keeps the (1 − φ) terms. At φ₀ = 10⁻⁴ that alone shifts the speed by 5e-4.
+
+Reproduce with `python scripts/solitary_wave_annulus.py --dz 0.4 0.2 0.1 0.05`, and the figure with `python scripts/plot_solitary_wave.py`.
 
 ## Install
 
