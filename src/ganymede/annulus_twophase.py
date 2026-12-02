@@ -94,21 +94,36 @@ def unpack_twophase(g, x):
     return vr, vt, p, Pc
 
 
-def solve_twophase(g, eta_c, eta_n, zeta_c, K_c, phi_c, drho_g, ops=None, f_r_extra=None, k_mean="linear"):
+def solve_twophase(g, eta_c, eta_n, zeta_c, K_c, phi_c, drho_g, ops=None, f_r_extra=None, k_mean="linear",
+                   open_bottom=False):
     """Instantaneous two-phase flow for a porosity field phi_c (cell centres).
     drho_g = (rho_ice - rho_water) * g (negative for ice). f_r_extra: any other radial body force at the
-    interior radial faces (e.g. thermal buoyancy). Returns v_r, v_theta, p, Pc, Darcy flux
-    (q_r on interior radial faces, q_theta on interior angular faces)."""
+    interior radial faces (e.g. thermal buoyancy).
+    open_bottom: the inner wall is permeable and connected to a water reservoir (the ocean) whose
+    pressure is the ice overburden, i.e. fluid-pressure perturbation p = 0 at the wall; the ice itself
+    still cannot cross the wall (v_r = 0). The constant in p is then fixed by this condition.
+    Returns v_r, v_theta, p, Pc and the Darcy flux (q_r on interior radial faces, q_theta on interior
+    angular faces, q_b: radial flux through the inner wall, negative = into the ocean)."""
     o = ops or operators(g)
     phr, _ = faces_from_centres(g, phi_c)
     Kr, Kt = faces_from_centres(g, K_c, k_mean)
     f_r = phr * drho_g                                   # buoyancy of the water-bearing ice
     if f_r_extra is not None:
         f_r = f_r + f_r_extra
-    A = twophase_matrix(g, eta_c, eta_n, zeta_c, K_c, ops=o, k_mean=k_mean)
+    A = twophase_matrix(g, eta_c, eta_n, zeta_c, K_c, ops=o, k_mean=k_mean, fix_pressure=not open_bottom)
     b = twophase_rhs(g, f_r, np.zeros((g.nr, g.nt - 1)), darcy_r=Kr * drho_g, ops=o)
-    b[g.n_vr + g.n_vt] = 0.0                             # pinned pressure value
+    nv = g.n_vr + g.n_vt
+    Kb = np.asarray(K_c, float)[0] * np.ones(g.nt)
+    if open_bottom:
+        # wall flux q_b = -K_b (2 p_0 / dr_0 - drho_g); cell-0 mass row: ... + A_b q_b / V_0 = 0
+        AV = g.r_f[0] ** g.d / (g.r_c[0] ** g.d * g.dr[0])
+        rows = nv + np.arange(g.nt)
+        A = A + sp.csc_matrix((-AV * Kb * 2.0 / g.dr[0], (rows, rows)), shape=A.shape)
+        b[rows] -= AV * Kb * drho_g
+    else:
+        b[nv] = 0.0                                      # pinned pressure value
     vr, vt, p, Pc = unpack_twophase(g, spsolve(A, b))
     q_r = -Kr * ((o["Gp_r"] @ p.ravel()).reshape(Kr.shape) - drho_g)
     q_t = -Kt * (o["Gp_t"] @ p.ravel()).reshape(Kt.shape)
-    return vr, vt, p, Pc, (q_r, q_t)
+    q_b = -Kb * (2.0 * p[0] / g.dr[0] - drho_g) if open_bottom else np.zeros(g.nt)
+    return vr, vt, p, Pc, (q_r, q_t, q_b)

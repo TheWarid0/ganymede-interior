@@ -32,6 +32,7 @@ A readable, tested interior-structure and convection model for **Ganymede**, wri
 | 8a | Full two-phase mechanics in the annulus: McKenzie (1984) compaction equations (ice velocity, fluid pressure, compaction pressure; bulk viscosity, Darcy flow, deviatoric stress) for water denser than ice (`annulus_twophase.py`) | Manufactured solution: all 4 fields 2nd order, both geometries, thin 150 km sector included; weighted matrix symmetric to 1e-17; compaction column matches a 1D radial reference (solve_bvp) at 2nd order, water conserved to 1e-13; zero-porosity limit gives Stokes back to 1e-11 | ✅ (instantaneous; porosity transport next) |
 | 8b | Porosity transport for the two-phase annulus: conservative MUSCL/TVD advection, SSP-RK2 with a two-phase solve at each stage, porosity-dependent K, ζ, η (`annulus_porosity.py`) | Water volume conserved to 1e-16; minmod/upwind keep sharp steps within bounds; Barcilon & Richter (1986) solitary wave, A = 3, 5, 8: speed within 2e-4, shape error 2nd order down to 8e-5 | ✅ |
 | 8c | Melting and freezing: enthalpy method (temperature and water fraction from one conserved energy), water carries its latent heat, coupled to the two-phase mechanics with thermal + water buoyancy (`annulus_enthalpy.py`) | Stefan problem (Neumann solution) to 1e-4; energy conserved to 1e-16 with flow, refreezing and buoyancy; refreezing column ends at the exact energy-budget temperature; at the melting point identical to the Stage 8b porosity model to 1e-16 | ✅ |
+| 8d | Ganymede's real ice in the two-phase annulus: IAPWS melting point vs pressure, Arrhenius viscosity, k = 651/T, physical permeability, implicit conduction (Newton), permeable ocean base (`ganymede_shell.py`, `scripts/ganymede_shell_run.py`) | Implicit Stefan at 100–400× the explicit step, energy budget to 1e-15; open base exchanges water at zero net volume with the energy budget closed to round-off; 150 km shell run with energy budget ~1e-16 | ✅ (first runs; see below) |
 
 ## Numerical method
 
@@ -286,7 +287,37 @@ Melting and freezing need no extra terms: they happen when H crosses θ_m. Energ
 | Warm wet blob in cold ice, Ra = 10⁴, water buoyancy, spherical annulus | energy conserved to 2e-16 |
 | Everything at the melting point | porosity identical to the Stage 8b model to 4e-16 (both geometries) |
 
-Explicit time steps are limited by conduction (Δt ∝ Δr²). That's fine for these tests, but too slow for a real 150 km shell over hundreds of Myr. An implicit conduction step is on the list for Stage 8d.
+Explicit time steps are limited by conduction (Δt ∝ Δr²). Stage 8d adds an implicit conduction step that removes this limit.
+
+### Ganymede's real shell (Stage 8d)
+
+The two-phase enthalpy model now runs with Ganymede's ice physics (`ganymede_shell.py`), all taken over from Stage 5:
+- **melting point** from the IAPWS ice Ih curve at the overburden pressure: 252.4 K at the 150 km base, 272.9 K at the surface;
+- **viscosity**: Arrhenius diffusion creep, contrast capped at 10⁸, optional melt weakening; bulk viscosity = η/φ;
+- **permeability** k = 10⁻⁹ φ² m², water viscosity 1.8 mPa s; **conductivity** 651/T;
+- **buoyancy** from temperature and from water (water is denser than ice Ih);
+- **optional tidal heating**, off by default because present-day Ganymede has none.
+
+Conduction is now **implicit**: backward Euler, with Newton iterations on the piecewise-linear temperature–enthalpy relation, split from transport. Time steps are no longer tied to Δr². The Stefan test still converges at 100–400× the explicit limit, Newton needs at most 20 iterations, and energy budgets close to 1e-15.
+
+**The ocean base** is permeable for water: fluid pressure equals the ice overburden there. The ice itself can't cross it. Ice and water are incompressible and the domain is fixed, so the equations force the **net** water flow through the base to be zero. Water leaves the shell in some places and ocean water enters in others. That's an exchange, not drainage. Net drainage needs a base that can itself melt and freeze (a phase-change boundary). That isn't built yet.
+
+**Compaction length.** With these permeabilities and a bulk viscosity η/φ, the compaction length at 1 % water is about 3 km (0.3 mm grains) to 10 km (1 mm). That's resolvable on a 150 km shell, so the full two-phase equations matter here, not only their zero-compaction limit. Water percolates at ~17 m/yr, which crosses the shell in ~10 kyr. Wherever there is water, it sets the time step.
+
+**First run: present-day shell, no tidal heating** (150 km, 0.3 mm grains, 30° sector, 6 km cells, conductive start):
+
+| t (Myr) | q surface (mW/m²) | q base (mW/m²) | v_rms (mm/yr) | mean T (K) | water | closest approach to melting above the base |
+|---|---|---|---|---|---|---|
+| 0.4 | 3.4 | 4.0 | 0.6 | 168.7 | 0 | −11.6 K |
+| 10 | 3.4 | 9.1 | 30 | 174.6 | 0 | −9.0 K |
+| 20 | 3.6 | 8.6 | 43 | 179.9 | 0 | −8.0 K |
+| 40 | 4.3 | 8.1 | 59 | 188.5 | 0 | −7.9 K |
+
+Energy budget ~1e-16 throughout. The shell convects under a conductive lid and warms its interior; the surface heat flow is still catching up with the base. No water forms anywhere: the ice stays about 8 K below its melting point, even in the hottest rising plumes.
+
+**This is expected, and it matters for the resurfacing idea.** Ice Ih melts at a *lower* temperature under pressure. Ice rising from the warm base reaches lower pressure, where its melting point is *higher*, so it moves *away* from melting. That's the opposite of rock, which melts as it rises. Without a heat source (tidal heating in the past, impacts) or water coming in from the ocean side (a mush or brine at the base), convection by itself keeps an ice Ih shell dry above its base.
+
+Reproduce (about 1.2 s per step; the full spin-up is a few hours on one core): `python scripts/ganymede_shell_run.py --grain_mm 0.3 --nr 24 --t_end_myr 300 --out results/ganymede_shell_dry`.
 
 ## Install
 

@@ -125,7 +125,8 @@ class PorosityFlow:
         return dphi, (vr, vt, p, Pc, q)
 
     def max_speed(self, phi, sol):
-        vr, vt, p, Pc, (qr, qt) = sol
+        vr, vt, p, Pc, q = sol
+        qr, qt = q[0], q[1]
         phr, pht = faces_from_centres(self.g, np.maximum(phi, self.laws.phi_min))
         wr = np.abs(vr) + np.abs(qr) / phr                     # water velocity bounds the porosity-wave speed
         wt = np.abs(vt) + np.abs(qt) / pht

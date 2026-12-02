@@ -1,0 +1,82 @@
+"""Stage 8d: Ganymede's ice Ih shell in the two-phase annulus model (physical parameters).
+
+Maps the Stage 5 ice physics (ShellParams / ShellScales) onto the nondimensional enthalpy model of
+Stage 8c, in the spherical annulus:
+  * length: shell thickness D; the shell spans r = R_G/D - 1 ... R_G/D; time D^2/kappa_base;
+    temperature theta = (T - T_s) / (T_base - T_s); viscosity relative to the base.
+  * melting temperature theta_m(r) from the IAPWS ice Ih melting curve at the ice overburden pressure
+    (decreasing with depth: 273 K at the surface, ~252 K at 150 km);
+  * shear viscosity: Arrhenius diffusion creep, capped (ShellParams.eta_cap), times exp(-alpha_melt phi)
+    (melt weakening); bulk viscosity zeta = eta / phi;
+  * permeability k = K0 phi^n (Stage 5 values), Darcy mobility k / mu_water;
+  * conductivity k = 651 / T; Stefan number from c(T_base) and L;
+  * buoyancy: thermal (Ra) and water (B < 0: water is denser than ice Ih, it sinks);
+  * optional tidal heating (Maxwell, Stage 5), off by default: present-day Ganymede has none;
+  * surface: T_s, free slip, impermeable; base (ocean): T = T_m(base), free slip, exchanges water with
+    the ocean at zero net volume (fixed domain, see annulus_twophase.solve_twophase); side walls of the
+    sector: mirror planes.
+"""
+from dataclasses import replace
+
+import numpy as np
+
+from .annulus import AnnulusGrid
+from .annulus_enthalpy import EnthalpyModel, EnthalpyParams, WallBC, enthalpy
+from .annulus_porosity import TwoPhaseLaws
+from .constants import R_GANYMEDE
+from .shell2p import ShellParams, ShellScales
+
+
+def ganymede_model(D=150e3, grain=1e-3, span_deg=30.0, nr=32, nt=None, refine=1.0, alpha_melt=0.0,
+                   edot0=0.0, phi_ref=0.01, phi_min=1e-7, open_bottom=True, eta_cap=1e8, **shell_kw):
+    """Build (grid, model, scales, info) for a sector of Ganymede's shell."""
+    p = ShellParams(D=D, d=grain, edot0=edot0, eta_cap=eta_cap, **shell_kw)
+    sc = ShellScales(p)
+    r_out = R_GANYMEDE / D
+    r_in = r_out - 1.0
+    span = np.radians(span_deg)
+    if nt is None:                                      # roughly square cells at mid-depth
+        nt = max(4, int(round(nr * span * (r_in + 0.5))))
+    g = (AnnulusGrid.uniform(r_in, r_out, nr, nt, span=span, d=2) if refine <= 1
+         else AnnulusGrid.refined(r_in, r_out, nr, nt, ratio=refine, span=span, d=2))
+    theta_m = sc.theta_m(g.r_c - r_in)
+    K_ref = p.K0 * phi_ref ** p.n / p.mu_w * sc.eta_b / D**2       # nondimensional mobility at phi_ref
+    laws = TwoPhaseLaws(phi0=phi_ref, K0=K_ref, n=p.n, zeta0=1.0 / phi_ref, m=1.0, eta0=1.0, alpha=0.0,
+                        phi_min=phi_min)
+
+    def eta_fn(theta, phi):
+        return sc.viscosity(theta) * np.exp(-alpha_melt * phi)
+
+    def Q(theta, phi, eta):
+        return sc.tidal(eta)
+
+    prm = EnthalpyParams(St=sc.S, B=-sc.Rphi, Ra=sc.Ra, theta_m=theta_m, k=sc.conductivity,
+                         Q=Q if edot0 > 0 else 0.0, top=WallBC("T", 0.0), bottom=WallBC("T", 1.0),
+                         eta_fn=eta_fn, zeta_with_eta=True, open_bottom=open_bottom,
+                         theta_ocean=1.0, implicit=True)
+    model = EnthalpyModel(g, laws, prm)
+    info = dict(D_km=D / 1e3, grain_mm=grain * 1e3, T_base=sc.T_b, eta_base=sc.eta_b, Ra=sc.Ra, B=-sc.Rphi,
+                St=sc.S, time_unit_Myr=sc.t / 3.156e7 / 1e6, velocity_unit_mm_yr=sc.v * 3.156e7 * 1e3,
+                compaction_length_km=np.sqrt(K_ref * (1 / phi_ref + 4 / 3)) * D / 1e3, nr=nr, nt=nt,
+                cell_km=D / nr / 1e3, span_deg=span_deg, edot0=edot0, alpha_melt=alpha_melt)
+    return g, model, sc, info
+
+
+def conductive_start(g, model, perturb=0.02, mode=None, seed=0):
+    """Steady conductive temperature (k = 651/T, spherical) with a small perturbation; dry ice."""
+    prm = model.prm
+    mech = prm.mechanics
+    prm.mechanics = False
+    H = np.linspace(1.0, 0.0, g.nr)[:, None] * np.ones((1, g.nt))
+    for _ in range(3):
+        H, _, _ = model.conduct_implicit(H, 1e6)
+    prm.mechanics = mech
+    theta = H
+    rng = np.random.default_rng(seed)
+    z = (g.r_c - g.r_f[0])[:, None]
+    if mode is None:
+        pert = rng.normal(size=(g.nr, g.nt)) * np.sin(np.pi * z)
+    else:
+        pert = np.cos(mode * np.pi * (g.t_c - g.t_f[0]) / (g.t_f[-1] - g.t_f[0]))[None, :] * np.sin(np.pi * z)
+    theta = np.minimum(theta + perturb * pert, model.theta_m - 1e-6)
+    return enthalpy(theta, 0.0, prm.St)

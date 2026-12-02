@@ -69,7 +69,7 @@ def test_compaction_column(d):
     for n in (32, 64):
         g = AnnulusGrid.uniform(ri, ro, n, 8, d=d)
         one = np.ones((g.nr, g.nt))
-        vr, vt, p, Pc, (qr, qt) = solve_twophase(g, one, np.ones((g.nr + 1, g.nt + 1)), zeta * one, K * one,
+        vr, vt, p, Pc, (qr, qt, _) = solve_twophase(g, one, np.ones((g.nr + 1, g.nt + 1)), zeta * one, K * one,
                                                  phi * one, drho_g)
         vref = ref.sol(g.r_f[1:-1])[0]
         errs.append(np.abs(vr - vref[:, None]).max() / np.abs(vref).max())
