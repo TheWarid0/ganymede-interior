@@ -109,14 +109,15 @@ def _node_average(g, a):
 class PorosityFlow:
     """Couples the instantaneous two-phase solve (Stage 8a) with porosity transport."""
 
-    def __init__(self, g, laws, drho_g, limiter="vanleer"):
-        self.g, self.laws, self.drho_g, self.limiter = g, laws, drho_g, limiter
+    def __init__(self, g, laws, drho_g, limiter="vanleer", k_mean="linear"):
+        self.g, self.laws, self.drho_g, self.limiter, self.k_mean = g, laws, drho_g, limiter, k_mean
         self.ops = operators(g)
         self.V = _volumes(g)
 
     def solve(self, phi):
         eta, zeta, K = self.laws.coefficients(phi)
-        return solve_twophase(self.g, eta, _node_average(self.g, eta), zeta, K, phi, self.drho_g, ops=self.ops)
+        return solve_twophase(self.g, eta, _node_average(self.g, eta), zeta, K, phi, self.drho_g, ops=self.ops,
+                              k_mean=self.k_mean)
 
     def rate(self, phi):
         vr, vt, p, Pc, q = self.solve(phi)

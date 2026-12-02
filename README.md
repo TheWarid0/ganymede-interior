@@ -31,6 +31,7 @@ A readable, tested interior-structure and convection model for **Ganymede**, wri
 | 7c | Thermal convection in the annulus; spherical-annulus geometry (Hernlund & Tackley 2008) next to the cylindrical one; finite-volume energy equation (`scripts/annulus_convection.py`) | Spherical-annulus Stokes 2nd order (manufactured solution), weighted matrix symmetric to 1e-16; conduction |Nu − 1| = 8.1e-4 → 2.0e-4 → 5.1e-5 (2nd order); heat conserved to round-off; H&T (2008) Ra = 10⁴: Nu and v_rms within ~1 % (5 plumes) | ✅ (SciPy; PETSc next) |
 | 8a | Full two-phase mechanics in the annulus: McKenzie (1984) compaction equations (ice velocity, fluid pressure, compaction pressure; bulk viscosity, Darcy flow, deviatoric stress) for water denser than ice (`annulus_twophase.py`) | Manufactured solution: all 4 fields 2nd order, both geometries, thin 150 km sector included; weighted matrix symmetric to 1e-17; compaction column matches a 1D radial reference (solve_bvp) at 2nd order, water conserved to 1e-13; zero-porosity limit gives Stokes back to 1e-11 | ✅ (instantaneous; porosity transport next) |
 | 8b | Porosity transport for the two-phase annulus: conservative MUSCL/TVD advection, SSP-RK2 with a two-phase solve at each stage, porosity-dependent K, ζ, η (`annulus_porosity.py`) | Water volume conserved to 1e-16; minmod/upwind keep sharp steps within bounds; Barcilon & Richter (1986) solitary wave, A = 3, 5, 8: speed within 2e-4, shape error 2nd order down to 8e-5 | ✅ |
+| 8c | Melting and freezing: enthalpy method (temperature and water fraction from one conserved energy), water carries its latent heat, coupled to the two-phase mechanics with thermal + water buoyancy (`annulus_enthalpy.py`) | Stefan problem (Neumann solution) to 1e-4; energy conserved to 1e-16 with flow, refreezing and buoyancy; refreezing column ends at the exact energy-budget temperature; at the melting point identical to the Stage 8b porosity model to 1e-16 | ✅ |
 
 ## Numerical method
 
@@ -268,6 +269,24 @@ Errors are measured after the wave has travelled 15 compaction lengths. The sphe
 - the background porosity must be small (10⁻⁵), because the analytic wave assumes φ → 0 while the model keeps the (1 − φ) terms. At φ₀ = 10⁻⁴ that alone shifts the speed by 5e-4.
 
 Reproduce with `python scripts/solitary_wave_annulus.py --dz 0.4 0.2 0.1 0.05`, and the figure with `python scripts/plot_solitary_wave.py`.
+
+### Melting and freezing (Stage 8c)
+
+Temperature and water content now come from one conserved quantity, the enthalpy H = θ + φ/St (St = cΔT/L):
+- below the melting temperature θ_m the ice is cold and dry;
+- at θ_m it is temperate and holds water φ = St (H − θ_m);
+- above θ_m + 1/St it is all water.
+
+Melting and freezing need no extra terms: they happen when H crosses θ_m. Energy moves with the ice (MUSCL/TVD) and by conduction, and the Darcy flux carries the water's sensible and latent heat (upwind, only out of cells that hold water). Mechanics are the Stage 8a system, with buoyancy from temperature (Ra) and from water (B < 0, water is denser). In the water flux, permeability at a face is the harmonic mean of the two cells, so no water leaves a dry cell. Time stepping is explicit SSP-RK2.
+
+| Test | Result |
+|---|---|
+| Stefan problem (ice at the melting point, hot base; Neumann solution), St = 0.5, 1, 2 | melt front within 1e-4 to 2e-4 and water temperature within 1e-4 at 200 cells; converges, irregularly as usual for enthalpy methods (the front jumps cell to cell) |
+| Temperate layer (5 % water) over cold ice, insulated, water draining | all water refreezes; energy conserved to 8e-16; final temperature −0.22500 ± 2e-5, the exact energy-budget value |
+| Warm wet blob in cold ice, Ra = 10⁴, water buoyancy, spherical annulus | energy conserved to 2e-16 |
+| Everything at the melting point | porosity identical to the Stage 8b model to 4e-16 (both geometries) |
+
+Explicit time steps are limited by conduction (Δt ∝ Δr²). That's fine for these tests, but too slow for a real 150 km shell over hundreds of Myr. An implicit conduction step is on the list for Stage 8d.
 
 ## Install
 

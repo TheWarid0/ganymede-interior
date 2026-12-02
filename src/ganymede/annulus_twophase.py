@@ -31,14 +31,22 @@ from scipy.sparse.linalg import spsolve
 from .annulus import operators, stokes_matrix, unpack
 
 
-def faces_from_centres(g, a):
-    """Cell-centre field -> (interior radial faces, interior angular faces), linear interpolation."""
+def faces_from_centres(g, a, mean="linear"):
+    """Cell-centre field -> (interior radial faces, interior angular faces).
+    mean = "linear" (interpolation) or "harmonic" (width-weighted; zero if either side is zero, the
+    natural choice for a permeability: no water flows out of a dry cell)."""
     a = np.asarray(a, float)
     w1 = (g.dr[1:] / (g.dr[1:] + g.dr[:-1]))[:, None]
+    if mean == "harmonic":
+        with np.errstate(divide="ignore"):
+            inv = lambda x: np.where(x > 0, 1.0 / np.where(x > 0, x, 1.0), np.inf)
+            fr = 1.0 / ((1 - w1) * inv(a[:-1]) + w1 * inv(a[1:]))
+            ft = 1.0 / (0.5 * inv(a[:, :-1]) + 0.5 * inv(a[:, 1:]))
+        return fr, ft
     return w1 * a[:-1] + (1 - w1) * a[1:], 0.5 * (a[:, :-1] + a[:, 1:])
 
 
-def twophase_matrix(g, eta_c, eta_n, zeta_c, K_c, ops=None, fix_pressure=True):
+def twophase_matrix(g, eta_c, eta_n, zeta_c, K_c, ops=None, fix_pressure=True, k_mean="linear"):
     """Matrix for unknowns [v_r, v_theta, p, Pc] (each block row-major, radial index outermost)."""
     o = ops or operators(g)
     nv = g.n_vr + g.n_vt
@@ -47,7 +55,7 @@ def twophase_matrix(g, eta_c, eta_n, zeta_c, K_c, ops=None, fix_pressure=True):
     D = sp.hstack([o["Div_vr"], o["Div_vt"]]).tocsr()          # div v at centres
     G = sp.vstack([o["Gp_r"], o["Gp_t"]]).tocsr()              # grad of centre field at faces
     E = sp.diags(2.0 / 3.0 * np.ravel(eta_c))
-    Kr, Kt = faces_from_centres(g, K_c)
+    Kr, Kt = faces_from_centres(g, K_c, k_mean)
     Kf = sp.diags(np.concatenate([Kr.ravel(), Kt.ravel()]))
     iz = sp.diags(1.0 / np.ravel(zeta_c))
     A = sp.bmat([[Kv + G @ E @ D, G, G],
@@ -86,15 +94,18 @@ def unpack_twophase(g, x):
     return vr, vt, p, Pc
 
 
-def solve_twophase(g, eta_c, eta_n, zeta_c, K_c, phi_c, drho_g, ops=None):
+def solve_twophase(g, eta_c, eta_n, zeta_c, K_c, phi_c, drho_g, ops=None, f_r_extra=None, k_mean="linear"):
     """Instantaneous two-phase flow for a porosity field phi_c (cell centres).
-    drho_g = (rho_ice - rho_water) * g (negative for ice). Returns v_r, v_theta, p, Pc, Darcy flux
+    drho_g = (rho_ice - rho_water) * g (negative for ice). f_r_extra: any other radial body force at the
+    interior radial faces (e.g. thermal buoyancy). Returns v_r, v_theta, p, Pc, Darcy flux
     (q_r on interior radial faces, q_theta on interior angular faces)."""
     o = ops or operators(g)
     phr, _ = faces_from_centres(g, phi_c)
-    Kr, Kt = faces_from_centres(g, K_c)
+    Kr, Kt = faces_from_centres(g, K_c, k_mean)
     f_r = phr * drho_g                                   # buoyancy of the water-bearing ice
-    A = twophase_matrix(g, eta_c, eta_n, zeta_c, K_c, ops=o)
+    if f_r_extra is not None:
+        f_r = f_r + f_r_extra
+    A = twophase_matrix(g, eta_c, eta_n, zeta_c, K_c, ops=o, k_mean=k_mean)
     b = twophase_rhs(g, f_r, np.zeros((g.nr, g.nt - 1)), darcy_r=Kr * drho_g, ops=o)
     b[g.n_vr + g.n_vt] = 0.0                             # pinned pressure value
     vr, vt, p, Pc = unpack_twophase(g, spsolve(A, b))
