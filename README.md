@@ -33,6 +33,7 @@ A readable, tested interior-structure and convection model for **Ganymede**, wri
 | 8b | Porosity transport for the two-phase annulus: conservative MUSCL/TVD advection, SSP-RK2 with a two-phase solve at each stage, porosity-dependent K, ζ, η (`annulus_porosity.py`) | Water volume conserved to 1e-16; minmod/upwind keep sharp steps within bounds; Barcilon & Richter (1986) solitary wave, A = 3, 5, 8: speed within 2e-4, shape error 2nd order down to 8e-5 | ✅ |
 | 8c | Melting and freezing: enthalpy method (temperature and water fraction from one conserved energy), water carries its latent heat, coupled to the two-phase mechanics with thermal + water buoyancy (`annulus_enthalpy.py`) | Stefan problem (Neumann solution) to 1e-4; energy conserved to 1e-16 with flow, refreezing and buoyancy; refreezing column ends at the exact energy-budget temperature; at the melting point identical to the Stage 8b porosity model to 1e-16 | ✅ |
 | 8d | Ganymede's real ice in the two-phase annulus: IAPWS melting point vs pressure, Arrhenius viscosity, k = 651/T, physical permeability, implicit conduction (Newton), permeable ocean base (`ganymede_shell.py`, `scripts/ganymede_shell_run.py`) | Implicit Stefan at 100–400× the explicit step, energy budget to 1e-15; open base exchanges water at zero net volume with the energy budget closed to round-off; 150 km shell run with energy budget ~1e-16 | ✅ (first runs; see below) |
+| 8e | Melting/freezing ice–ocean base: Stefan condition for the freezing rate, phase-change (Robin) condition σ_rr = Φ (u_r − V) letting ice cross the base (Deguen et al. 2013), ocean heat flux (`annulus_phasechange.py`) | Manufactured flow through the wall: all fields + wall velocity 2nd order (both geometries, Φ = 0.1 and 10, thin sector); Φ → ∞ gives the impermeable base (∝ 1/Φ); energy budget with ice and water crossing the base to round-off | ✅ (fixed domain; moving base next) |
 
 ## Numerical method
 
@@ -318,6 +319,32 @@ Energy budget ~1e-16 throughout. The shell convects under a conductive lid and w
 **This is expected, and it matters for the resurfacing idea.** Ice Ih melts at a *lower* temperature under pressure. Ice rising from the warm base reaches lower pressure, where its melting point is *higher*, so it moves *away* from melting. That's the opposite of rock, which melts as it rises. Without a heat source (tidal heating in the past, impacts) or water coming in from the ocean side (a mush or brine at the base), convection by itself keeps an ice Ih shell dry above its base.
 
 Reproduce (about 1.2 s per step; the full spin-up is a few hours on one core): `python scripts/ganymede_shell_run.py --grain_mm 0.3 --nr 24 --t_end_myr 300 --out results/ganymede_shell_dry`.
+
+### A melting and freezing base (Stage 8e)
+
+The ice–ocean interface is now a phase boundary:
+- **Freezing rate from the heat budget (Stefan condition).** V = St (q_ice − q_ocean): heat conducted from the interface into the ice freezes ocean water onto the shell; heat delivered by the ocean melts it.
+- **Ice can cross the base.** Following Deguen et al. (2013), dynamic topography that the flow would push into the ocean is erased by melting and freezing on a time scale τ. That gives σ_rr = Φ (u_r − V) with Φ = Δρ g τ. The ice velocity on the base is a new unknown, its row is this condition, and σ_rr is extrapolated to the wall at second order. Φ → ∞ is the old impermeable base.
+- **Energy.** Freshly frozen ice enters dry at the base temperature; melting ice leaves with its own enthalpy; water still exchanges with the ocean.
+- **The domain is fixed.** The mechanics use the local deviation of the freezing rate from its mean, and the mean is recorded as the shell's net thickening rate. Letting the base actually move is the next step.
+
+| Test | Result |
+|---|---|
+| Manufactured compacting flow crossing the base (shear-free), exact freezing rate, Φ = 0.1 and 10, both geometries, half annulus and thin 150 km sector | ice velocity, wall velocity, fluid and compaction pressure all 2nd order |
+| Φ → ∞ | impermeable base recovered, difference ∝ 1/Φ (1e-14 at Φ = 10¹⁴) |
+| Wet blob, buoyancy, permeable melting/freezing base, ocean heat flux | energy changes only by what crosses the walls, to round-off |
+
+**τ matters.** With τ = 1 kyr, convective stresses push ice through the base at up to 17 cm/yr. Melting that fast needs ~1.6 W/m², far beyond any ocean heat flux, so it's unphysical. Erasing metres of topography made by ~0.1 MPa stresses with ~0.05 W/m² of heat-flux contrast takes ~100 kyr–1 Myr. The runs use τ = 100 kyr.
+
+**Ganymede shell with a melting/freezing base** (restart from the steady dry run of Stage 8d; 150 km, 0.3 mm grains, τ = 100 kyr):
+
+![melting and freezing base](figures/ganymede_shell_pc.png)
+
+- **Exchange with the ocean.** Beneath warm upwellings the ocean freezes onto the shell; beneath cold downwellings the shell melts into the ocean, at ±1–1.8 km/Myr locally. The convecting shell cycles ice through its base. This is the kind of shell–ocean exchange the resurfacing idea needs; with salt, the frozen-on ice would be the purer phase.
+- **Net freezing.** The heat conducted up from the base (7.0 mW/m²) freezes the ocean at **+0.68 km/Myr** if the ocean delivers no heat, and **+0.30 km/Myr** if it delivers 4 mW/m² (a uniform ocean flux shifts the net rate but not the local pattern). At that rate the shell keeps thickening until its basal heat flow drops to the ocean's.
+- **Heat flow and convection** are unchanged from the impermeable base (q_surface 6.3, q_base 7.0 mW/m², v_rms 89 mm/yr). The shell stays dry: no tidal heating means no water.
+
+Reproduce: `python scripts/ganymede_shell_run.py --grain_mm 0.3 --nr 24 --t_end_myr 10 --phase_tau_kyr 100 --restart results/ganymede_shell_dry.npz --out results/ganymede_shell_pc`, then `python scripts/plot_ganymede_shell.py results/ganymede_shell_pc.npz --out figures/ganymede_shell_pc.png`.
 
 ## Install
 

@@ -10,7 +10,10 @@ and positive, varying in both directions.
 import numpy as np
 
 
-def manufactured_twophase(r_in, r_out, k=2, span=np.pi, d=1, a_visc=2.0, b_comp=0.5):
+def manufactured_twophase(r_in, r_out, k=2, span=np.pi, d=1, a_visc=2.0, b_comp=0.5, wall_flow=0.0, Phi=None):
+    """wall_flow != 0 adds a flow through the inner wall (Stage 8e phase-change base): chi2 = G(r) cos(k theta)
+    with G = (r - r_out)^2 (1 + b (r - r_in)), b chosen so the wall stays shear-free (G' = G / r at r_in);
+    with Phi given, the returned V(theta) is the freezing rate that satisfies sigma_rr = Phi (u_r - V)."""
     import sympy as s
     r, t = s.symbols("r theta", positive=True)
     c0, c1 = s.symbols("c0 c1")
@@ -22,6 +25,11 @@ def manufactured_twophase(r_in, r_out, k=2, span=np.pi, d=1, a_visc=2.0, b_comp=
     psi = F * s.sin(kk * t)
     H = b_comp * (r - r_in)**2 * (r - r_out)**2 / L**4 * 16
     chi = H * s.cos(kk * t)
+    if wall_flow:
+        bb = s.symbols("bb")
+        G = (r - r_out)**2 * (1 + bb * (r - r_in)) / L**2
+        bsol = s.solve((s.diff(G, r) - G / r).subs(r, r_in), bb)[0]
+        chi = chi + wall_flow * G.subs(bb, bsol) * s.cos(kk * t)
     vr = s.diff(psi, t) / r**d + s.diff(chi, r)
     vt = -s.diff(psi, r) * r**(1 - d) + s.diff(chi, t) / r
     p = s.cos(s.pi * (r - r_in) / L) * s.cos(kk * t)
@@ -46,8 +54,15 @@ def manufactured_twophase(r_in, r_out, k=2, span=np.pi, d=1, a_visc=2.0, b_comp=
     s_mass = -div + dKgp
     s_comp = -div - Pc / zeta
     lam = lambda e: s.lambdify((r, t), e, "numpy")
-    return dict(vr=lam(vr), vt=lam(vt), p=lam(p), Pc=lam(Pc), eta=lam(eta), zeta=lam(zeta), K=lam(K),
-                fr=lam(fr), ft=lam(ft), s_mass=lam(s_mass), s_comp=lam(s_comp), div=lam(div))
+    out = dict(vr=lam(vr), vt=lam(vt), p=lam(p), Pc=lam(Pc), eta=lam(eta), zeta=lam(zeta), K=lam(K),
+               fr=lam(fr), ft=lam(ft), s_mass=lam(s_mass), s_comp=lam(s_comp), div=lam(div))
+    if Phi is not None:
+        sig_rr = -(p + Pc) + trr
+        V = (vr - sig_rr / Phi).subs(r, r_in)
+        out["V"] = s.lambdify(t, V, "numpy")
+        out["ub"] = s.lambdify(t, vr.subs(r, r_in), "numpy")
+        out["shear_wall"] = s.lambdify(t, trt.subs(r, r_in), "numpy")
+    return out
 
 
 def solve_mms(g, sol):

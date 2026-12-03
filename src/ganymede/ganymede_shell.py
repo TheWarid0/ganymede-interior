@@ -28,8 +28,12 @@ from .shell2p import ShellParams, ShellScales
 
 
 def ganymede_model(D=150e3, grain=1e-3, span_deg=30.0, nr=32, nt=None, refine=1.0, alpha_melt=0.0,
-                   edot0=0.0, phi_ref=0.01, phi_min=1e-7, open_bottom=True, eta_cap=1e8, **shell_kw):
-    """Build (grid, model, scales, info) for a sector of Ganymede's shell."""
+                   edot0=0.0, phi_ref=0.01, phi_min=1e-7, open_bottom=True, eta_cap=1e8,
+                   phase_tau_kyr=None, q_ocean_mW=0.0, **shell_kw):
+    """Build (grid, model, scales, info) for a sector of Ganymede's shell.
+    phase_tau_kyr: Stage 8e melting/freezing base; dynamic topography of the ice-ocean interface is
+    erased by melting/freezing on this time scale (None = impermeable base). q_ocean_mW: heat flux the
+    ocean delivers to the base."""
     p = ShellParams(D=D, d=grain, edot0=edot0, eta_cap=eta_cap, **shell_kw)
     sc = ShellScales(p)
     r_out = R_GANYMEDE / D
@@ -54,8 +58,13 @@ def ganymede_model(D=150e3, grain=1e-3, span_deg=30.0, nr=32, nt=None, refine=1.
                          Q=Q if edot0 > 0 else 0.0, top=WallBC("T", 0.0), bottom=WallBC("T", 1.0),
                          eta_fn=eta_fn, zeta_with_eta=True, open_bottom=open_bottom,
                          theta_ocean=1.0, implicit=True)
+    Phi = None
+    if phase_tau_kyr is not None:
+        Phi = (p.rho_w - p.rho_i) * p.g * phase_tau_kyr * 3.156e10 * D / sc.eta_b
+        prm.phase_Phi = Phi
+        prm.q_ocean = q_ocean_mW * 1e-3 / sc.qd
     model = EnthalpyModel(g, laws, prm)
-    info = dict(D_km=D / 1e3, grain_mm=grain * 1e3, T_base=sc.T_b, eta_base=sc.eta_b, Ra=sc.Ra, B=-sc.Rphi,
+    info = dict(phase_Phi=Phi, q_ocean_mW=q_ocean_mW, thickening_unit_km_Myr=sc.v * 3.156e13 / 1e3 * 1.0,D_km=D / 1e3, grain_mm=grain * 1e3, T_base=sc.T_b, eta_base=sc.eta_b, Ra=sc.Ra, B=-sc.Rphi,
                 St=sc.S, time_unit_Myr=sc.t / 3.156e7 / 1e6, velocity_unit_mm_yr=sc.v * 3.156e7 * 1e3,
                 compaction_length_km=np.sqrt(K_ref * (1 / phi_ref + 4 / 3)) * D / 1e3, nr=nr, nt=nt,
                 cell_km=D / nr / 1e3, span_deg=span_deg, edot0=edot0, alpha_melt=alpha_melt)

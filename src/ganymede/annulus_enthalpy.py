@@ -68,6 +68,8 @@ class EnthalpyParams:
     theta_ocean: float = 0.0          # temperature of ocean water entering through an open bottom
     implicit: bool = False            # conduction implicit (operator split, backward Euler, Newton)
     zeta_with_eta: bool = False       # bulk viscosity scales with the local shear viscosity (eta_fn)
+    phase_Phi: object = None          # Stage 8e: melting/freezing base, sigma_rr = Phi (u_r - V); None = off
+    q_ocean: float = 0.0              # heat delivered by the ocean to the base (per unit area)
 
 
 class EnthalpyModel:
@@ -96,6 +98,7 @@ class EnthalpyModel:
     def mechanics(self, theta, phi):
         g = self.g
         if not self.prm.mechanics:
+            self.u_b = np.zeros(g.nt)
             z = lambda *s: np.zeros(s)
             return z(g.nr - 1, g.nt), z(g.nr, g.nt - 1), z(g.nr, g.nt), z(g.nr, g.nt), (z(g.nr - 1, g.nt), z(g.nr, g.nt - 1), z(g.nt))
         eta, zeta, K = self.laws.coefficients(np.maximum(phi, self.laws.phi_min))
@@ -105,8 +108,24 @@ class EnthalpyModel:
                 zeta = zeta * eta / self.laws.eta0
         self._eta = eta
         th_r, _ = faces_from_centres(g, theta)
+        if self.prm.phase_Phi is not None:
+            from .annulus_phasechange import solve_pc
+            V = self.freezing_rate(theta)
+            self.mean_freezing = V.mean()                 # net thickening rate of the shell (model units)
+            ur, vt, p, Pc, q = solve_pc(g, eta, _node_average(g, eta), zeta, K, phi, self.prm.B,
+                                        V - self.mean_freezing, self.prm.phase_Phi, f_r_extra=self.prm.Ra * th_r,
+                                        open_water=self.prm.open_bottom, ops=self.ops)
+            self.u_b = ur[0]
+            return ur[1:], vt, p, Pc, q
+        self.u_b = np.zeros(g.nt)
         return solve_twophase(g, eta, _node_average(g, eta), zeta, K, phi, self.prm.B, ops=self.ops,
                               f_r_extra=self.prm.Ra * th_r, k_mean="harmonic", open_bottom=self.prm.open_bottom)
+
+    def freezing_rate(self, theta):
+        """Stefan condition at the base: V = St (q_ice - q_ocean), q_ice the heat conducted from the
+        interface up into the ice. V > 0: the ocean freezes onto the shell."""
+        q_ice = -self._wall_flux(theta, self._k(theta), "bottom")
+        return self.prm.St * (q_ice - self.prm.q_ocean)
 
     def _eta_field(self, theta, phi):
         if self.prm.eta_fn is not None:
@@ -187,6 +206,13 @@ class EnthalpyModel:
         net[0] += Fb
         water_out = -(qb * A_b).sum()
         energy_out = -Fb.sum()
+        # ice crossing a melting/freezing base: freshly frozen dry ice at the base temperature comes in,
+        # melting ice leaves with its own enthalpy
+        ub = self.u_b
+        Hb = np.where(ub > 0, prm.theta_ocean, H[0])
+        Fi = ub * Hb * A_b
+        net[0] += Fi
+        energy_out -= Fi.sum()
         if conduction:
             Lc, bc = self._conduction_operator(theta)
             C = (Lc @ theta.ravel() + bc).reshape(H.shape)
