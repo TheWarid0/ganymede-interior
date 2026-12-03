@@ -34,6 +34,7 @@ A readable, tested interior-structure and convection model for **Ganymede**, wri
 | 8c | Melting and freezing: enthalpy method (temperature and water fraction from one conserved energy), water carries its latent heat, coupled to the two-phase mechanics with thermal + water buoyancy (`annulus_enthalpy.py`) | Stefan problem (Neumann solution) to 1e-4; energy conserved to 1e-16 with flow, refreezing and buoyancy; refreezing column ends at the exact energy-budget temperature; at the melting point identical to the Stage 8b porosity model to 1e-16 | ✅ |
 | 8d | Ganymede's real ice in the two-phase annulus: IAPWS melting point vs pressure, Arrhenius viscosity, k = 651/T, physical permeability, implicit conduction (Newton), permeable ocean base (`ganymede_shell.py`, `scripts/ganymede_shell_run.py`) | Implicit Stefan at 100–400× the explicit step, energy budget to 1e-15; open base exchanges water at zero net volume with the energy budget closed to round-off; 150 km shell run with energy budget ~1e-16 | ✅ (first runs; see below) |
 | 8e | Melting/freezing ice–ocean base: Stefan condition for the freezing rate, phase-change (Robin) condition σ_rr = Φ (u_r − V) letting ice cross the base (Deguen et al. 2013), ocean heat flux (`annulus_phasechange.py`) | Manufactured flow through the wall: all fields + wall velocity 2nd order (both geometries, Φ = 0.1 and 10, thin sector); Φ → ∞ gives the impermeable base (∝ 1/Φ); energy budget with ice and water crossing the base to round-off | ✅ (fixed domain; moving base next) |
+| 8f | Moving ice–ocean base: the shell thickens/thins with its net freezing rate; conservative regridding by depth; melting point, base temperature and the ice Ih limit follow the depth (`shell_evolution.py`, `scripts/shell_evolution_run.py`) | Regridding conserves energy to 3e-16; full energy budget (walls, water, ice through the base, frozen-on/melted-off layers) closes; thickening/thinning in the right direction | ✅ |
 
 ## Numerical method
 
@@ -345,6 +346,28 @@ The ice–ocean interface is now a phase boundary:
 - **Heat flow and convection** are unchanged from the impermeable base (q_surface 6.3, q_base 7.0 mW/m², v_rms 89 mm/yr). The shell stays dry: no tidal heating means no water.
 
 Reproduce: `python scripts/ganymede_shell_run.py --grain_mm 0.3 --nr 24 --t_end_myr 10 --phase_tau_kyr 100 --restart results/ganymede_shell_dry.npz --out results/ganymede_shell_pc`, then `python scripts/plot_ganymede_shell.py results/ganymede_shell_pc.npz --out figures/ganymede_shell_pc.png`.
+
+### The shell grows and shrinks (Stage 8f)
+
+The base now moves with the net freezing rate of Stage 8e. Every quarter-cell of movement the grid is rebuilt for the new thickness and the energy is carried over by depth below the fixed surface:
+- overlapping parts are transferred exactly;
+- newly frozen ice enters dry at its melting temperature;
+- melted-off ice gives its energy to the ocean.
+
+The melting-point profile and the base temperature follow the depth. **An ice Ih shell can't be thicker than ~156.8 km here**: deeper, the overburden passes the ice Ih–III–liquid triple point (~209 MPa), and the base would turn into ice III. Over whole runs, including the regridding, the energy budget closes to ~1e-16.
+
+Two runs from the steady dry 150 km shell of Stage 8d (0.3 mm grains, τ = 100 kyr, no tidal heating):
+
+![shell thickness](figures/shell_evolution.png)
+
+| Ocean heat flux | What happens |
+|---|---|
+| 4.7 mW/m² (≈ radiogenic heat of Ganymede's rock today) | the ocean freezes on at ~0.24 → 0.18 km/Myr; the shell reaches the **ice Ih limit (156.8 km) after ~34 Myr** and can't thicken further as ice Ih |
+| 9 mW/m² | the base melts at ~0.15 km/Myr; 143.1 km after 45 Myr, still thinning towards the thickness whose basal heat flow matches the ocean's |
+
+**What this means for expansion.** Freezing water into ice Ih adds volume: about 8 % of the frozen layer for pure water, up to ~16 % for a dense brine. Freezing the 6.8 km this shell has room for raises the surface by only ~0.5–1 km, which is ~0.04–0.08 % of surface area. Resurfacing by global expansion needs ~1–8 % (Bland et al. 2009; Collins 2008). A 150 km ice Ih shell sits close to its pressure limit and can't grow much. For comparison, a shell that started ~20 km thick and froze all the way to the limit would add ~137 km of ice, raising the surface by ~10–20 km (~0.8–1.6 % of area). That's comparable to the lower estimates, so an early, thin shell is where this mechanism could matter. Freezing below the ice Ih limit makes high-pressure ices, which contract the moon instead (Stage 6a). So shell growth alone is unlikely to drive the expansion. What the model does show is a vigorous local exchange through the base (Stage 8e), which with salt is where brine and pure ice get separated.
+
+Reproduce: `python scripts/shell_evolution_run.py --q_ocean_mW 4.7 --t_end_myr 45 --restart results/ganymede_shell_dry.npz --out results/shell_evo_q4.7` (and `--q_ocean_mW 9`), then `python scripts/plot_shell_evolution.py results/shell_evo_q4.7.json results/shell_evo_q9.json`.
 
 ## Install
 
